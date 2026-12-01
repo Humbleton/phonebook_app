@@ -111,27 +111,65 @@ app.post("/api/persons", (req, res, next) => {
       .status(400)
       .json({ error: "Both name and number must be included" });
   }
+  Person.findOne({ name: { $regex: new RegExp(body.name, "i") } }).then(
+    (returnedPerson) => {
+      console.log("Person exists in the database:", returnedPerson);
+      // If person exists in the database,
+      if (returnedPerson) {
+        // call the next route handler.
+        return next("route");
+      } else {
+        // Else add person to the phonebook
+        const personDetails = new Person({
+          name: body.name,
+          number: body.number,
+        });
+        personDetails
+          .save()
+          .then((result) => res.status(201).json(result))
+          .catch((err) => next(err));
+      }
+    },
+  );
 
   // Exercise 3.14 - Add person to the database
-  const personDetails = new Person({
-    name: body.name,
-    number: body.number,
-  });
-  personDetails.save().then((result) => res.status(201).json(result));
 });
-app.put("/api/persons/:id", (req, res, next) => {
-  console.log("Caught req body", req.body);
-  const { number } = req.body;
-  Person.findByIdAndUpdate(req.params.id).then((returnedPerson) => {
-    console.log("Found RETURNED PERSON:", returnedPerson);
-    returnedPerson.number = number;
-    returnedPerson.save().then((updatedData) => res.json(updatedData));
-    // next();
-  });
-});
+const updatePerson = (req, res, next) => {
+  const { name, number } = req.body;
+  // Handling case insensitive https://www.geeksforgeeks.org/mongodb/mongodb-query-with-case-insensitive-search/
+  Person.findOneAndUpdate(
+    { name: { $regex: new RegExp(name, "i") } },
+    { number },
+    { runValidators: true, returnDocument: "after" },
+  )
+    .then((returnedPerson) => {
+      console.log("Updated data:", returnedPerson);
+      // If the data is null,
+      if (!returnedPerson) {
+        // inform the user that the data no longer exists.
+        return res.status(404).end();
+      }
+      res.json(returnedPerson);
+      /* returnedPerson.number = number;
+      returnedPerson
+        .save()
+        .then((updatedData) => res.json(updatedData))
+        .catch((err) => next(err)); */
+      // next();
+    })
+    .catch((err) => next(err));
+};
+// Handling case where person is attempted to be added to the phonebook e.g via Rest client, however person already exists in the database. In this case updatePerson middleware func will take care of updating the phonenumber of the person.
+app.use(updatePerson);
+// When put request is sent from the frontend.
+app.put("/api/persons/:id", updatePerson);
 const errorHandler = (err, req, res, next) => {
   if (err.name === "CastError") {
-    return res.status(400).end({ error: "malformed id" });
+    return res.status(400).send({ error: "malformed id" });
+  } else if (err.name === "ValidationError") {
+    // console.log("ERROR:", err.message);
+    // console.log("ERROR MESSAGE:", err.errors.number.message);
+    return res.status(400).send({ error: err.errors.number.message });
   }
   next(err);
 };
